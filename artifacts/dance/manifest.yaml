@@ -1,0 +1,11 @@
+motion_name: dance
+video: /home/lyf/work/hy/IRL/data/dance.mp4
+status: done
+completed_steps:
+- gmr
+artifacts:
+  gvhmr_pt: /home/lyf/work/hy/IRL/artifacts/01_gvhmr/dance/hmr4d_results.pt
+  retarget_motion: /home/lyf/work/hy/IRL/artifacts/02_retarget/dance/dance.pkl
+  train_dir: /home/lyf/work/hy/IRL/artifacts/03_train/dance
+  deploy_dir: /home/lyf/work/hy/IRL/artifacts/04_deploy/dance
+updated_at: '2026-06-10T03:05:39.058768+00:00'

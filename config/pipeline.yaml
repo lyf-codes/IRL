@@ -1,0 +1,69 @@
+project:
+  name: humanoid_dance_from_video
+  artifacts_dir: ./artifacts
+input:
+  video: ./data/dance.mp4
+  motion_name: null
+external_repos:
+  gvhmr: /home/lyf/repos/GVHMR
+  gmr: /home/lyf/repos/GMR
+  beyondmimic: ~/repos/whole_body_tracking
+  motion_tracking_controller: ~/repos/motion_tracking_controller
+  twist: ~/repos/TWIST
+robot:
+  gmr_robot_id: lingxi_X2   # 智元灵犀 X2；也可改为 unitree_g1
+  asset_dir: /home/lyf/work/hy/robot_asset/X2
+  urdf_path: /home/lyf/work/hy/robot_asset/X2/x2_ultra.urdf
+  mjcf_path: /home/lyf/work/hy/robot_asset/X2/x2_ultra.xml
+steps:
+  gvhmr:
+    enabled: true
+    extra_args:
+    - -s
+    conda_env: IRL
+  gmr:
+    enabled: true
+    record_video: false   # 3211 帧录视频极慢，调试完再开
+    foot_spacing_postprocess: true   # lingxi_X2 交叉步防穿模
+    foot_spacing_target_cm: 12
+    foot_spacing_smooth_window: 11   # 髋/踝 roll 时序平滑（奇数）
+    motion_smooth_window: 9          # 全身轻度平滑，抑制 IK 抖动
+    motion_max_joint_vel: 0.10       # 单关节每帧最大角速度（rad@30fps）
+    conda_env: IRL
+  train:
+    enabled: true
+    backend: beyondmimic
+    conda_env: beyondmimic   # 需 Isaac Lab 2.1 环境；先运行 scripts/setup_beyondmimic_x2.sh
+    beyondmimic:
+      task: Tracking-Flat-X2-Easy-v0   # 短片段；medium→Easy-Medium-v0；full→Easy-Full-v0
+      num_envs: 2048          # RTX 2080 Ti 建议 1024~2048
+      max_iterations: 15000
+      resume_run: 2026-06-12_09-40-52
+      resume_checkpoint: model_9500.pt
+      motion_short_frames: 1000        # 阶段1短片段（50fps≈20s）
+      motion_medium_frames: 1500       # 阶段2中等片段（≈30s），过关后再 2000→2500→full
+      input_fps: 30
+      output_fps: 50
+      wandb_entity: your_wandb_entity
+      wandb_project: humanoid_dance_x2
+      registry_name: null    # 本地 NPZ 训练；用 WandB 时填 registry 路径
+    twist:
+      task: h1_view
+      device: cuda:0
+      wandb_entity: your_wandb_entity
+  deploy:
+    enabled: false
+    backend: beyondmimic
+    conda_env: deploy
+    beyondmimic:
+      policy_path: null
+      robot_ip: 192.168.123.164
+      net_interface: eth0
+    twist:
+      policy_path: null
+      net_interface: eth0
+runtime:
+  use_conda: true
+  cuda_device: 1
+  continue_on_error: false
+  dry_run: false

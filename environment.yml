@@ -1,0 +1,10 @@
+# IRL 流水线主环境（GVHMR + GMR + 编排器）
+# Isaac Lab / BeyondMimic 训练需另建环境，见 README
+name: IRL
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.10
+  - pip
+  - libstdcxx-ng  # GMR 推荐，避免 libstdc++ 版本问题
