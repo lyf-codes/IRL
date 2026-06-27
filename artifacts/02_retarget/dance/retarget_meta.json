@@ -1,6 +1,0 @@
-{
-  "robot_id": "lingxi_X2",
-  "source_gvhmr_pt": "/home/lyf/work/hy/IRL/artifacts/01_gvhmr/dance/hmr4d_results.pt",
-  "motion_file": "/home/lyf/work/hy/IRL/artifacts/02_retarget/dance/dance.pkl",
-  "preview_video": "/home/lyf/work/hy/IRL/artifacts/02_retarget/dance/dance.mp4"
-}

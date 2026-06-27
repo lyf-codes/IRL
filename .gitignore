@@ -2,34 +2,20 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
-.eggs/
-dist/
-build/
 .pytest_cache/
 .mypy_cache/
-*.egg
 
 # Environment / secrets
 .env
 .env.*
-*.pem
 
-# Large media & motion artifacts (regenerate via pipeline)
-data/*.mp4
-data/*.avi
+# Large binaries (keep locally, do not commit)
 artifacts/**/*.npz
-artifacts/**/*.pkl
-artifacts/**/*.pt
-artifacts/**/*.csv
-artifacts/**/logs/
-artifacts/**/*.log
+artifacts/**/*.onnx
+artifacts/**/*.tar.gz
+data/*.mp4
 
-# IDE
+# IDE / OS
 .idea/
 .vscode/
-*.swp
-*~
-
-# OS
 .DS_Store
-Thumbs.db

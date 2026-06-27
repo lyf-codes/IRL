@@ -1,0 +1,10 @@
+{
+  "motion": "artifacts/03_train/dance/dance_final.npz",
+  "frames": 1150,
+  "duration_s": 23.0,
+  "fps": 50,
+  "train_run": "2026-06-25_18-24-49",
+  "checkpoint": "model_45500.pt",
+  "task": "Tracking-Flat-X2-Easy-Extend-Loose-v0",
+  "source_44s_playback": "artifacts/03_train/dance/.build/dance_44s_playback.npz"
+}

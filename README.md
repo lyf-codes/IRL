@@ -1,328 +1,390 @@
-# IRL — 从人类跳舞视频到人形机器人真机
+# IRL — 智元灵犀 X2 舞蹈定稿
 
-将单条人类跳舞 MP4 视频，串联为可复现的端到端流水线：
+本仓库保存 **23s 定稿舞蹈** 的 motion、导出策略与真机部署包，以及仿真回放 / ONNX 导出 / 真机 launch 脚本。
 
-**MP4 → GVHMR（3D 人体）→ GMR（重定向到机器人）→ BeyondMimic / TWIST（RL 训练）→ 真机部署**
-
-本项目本身是一个**编排框架**，负责统一配置、步骤调度与产物管理；核心算法能力来自各开源子项目。
+训练 checkpoint 不在本仓库内，位于 BeyondMimic 日志目录（见下文「定稿配置」）。
 
 ---
 
-## 流水线概览
+## 定稿配置
 
-```mermaid
-flowchart LR
-    A[跳舞 MP4] --> B[GVHMR]
-    B --> C[GMR]
-    C --> D[Isaac Lab RL 训练]
-    D --> E[真机部署]
+| 项 | 值 |
+|----|-----|
+| 机器人 | 智元灵犀 X2（BeyondMimic `Tracking-Flat-X2-Easy-Extend-Loose-v0`） |
+| Motion | 23.0s / 1150 帧 @ 50Hz |
+| 训练 Run | `2026-06-25_18-24-49` |
+| Checkpoint | `model_45500.pt` |
+| 控制频率 | 50 Hz（decimation=4，sim dt=0.005） |
+
+默认值集中在 `scripts/dance_final_defaults.sh`，所有脚本通过 `source` 该文件共享配置。
+
+Checkpoint 路径：
+
+```
+~/repos/whole_body_tracking/logs/rsl_rl/x2_flat/2026-06-25_18-24-49/model_45500.pt
 ```
 
-| 步骤 | 工具 | 作用 | 主要输出 |
-|------|------|------|----------|
-| `gvhmr` | [GVHMR](https://github.com/zju3dv/GVHMR) | 从单目视频恢复 3D 人体运动 | `hmr4d_results.pt` |
-| `gmr` | [GMR](https://github.com/YanjieZe/GMR) | 重定向到人形机器人关节轨迹 | `*.pkl` |
-| `train` | [BeyondMimic](https://github.com/HybridRobotics/whole_body_tracking) 或 [TWIST](https://github.com/YanjieZe/TWIST) | 仿真中 RL 运动跟踪 | checkpoint / wandb run |
-| `deploy` | [motion_tracking_controller](https://github.com/HybridRobotics/motion_tracking_controller) 或 TWIST deploy | 生成真机启动脚本 | `launch_*.sh` |
-
 ---
 
-## 项目结构
+## 目录结构
 
 ```
 IRL/
-├── config/
-│   └── pipeline.yaml          # 总配置
-├── data/
-│   └── dance.mp4              # 输入视频（自行放置）
-├── pipeline/
-│   ├── cli.py                 # 命令行入口
-│   ├── config.py
-│   ├── runner.py
-│   └── steps/                 # gvhmr / gmr / train / deploy
+├── README.md
 ├── scripts/
-│   ├── run_pipeline.sh        # 便捷启动脚本
-│   └── sim_play_motion.sh     # MuJoCo 仿真回放（验证重定向动作）
-├── artifacts/                 # 中间产物（自动生成）
-└── requirements.txt
+│   ├── dance_final_defaults.sh   # 定稿默认值（motion / run / checkpoint / task）
+│   ├── sim_play_policy.sh        # Isaac Sim 策略回放
+│   ├── export_policy_onnx.sh     # headless 导出 ONNX
+│   ├── package_x2_deploy_bundle.sh
+│   ├── check_x2_deploy_ready.sh  # 真机前置检查
+│   ├── check_x2_deploy_ready.py
+│   └── deploy_x2_real.sh         # 真机 ros2 launch
+└── artifacts/
+    ├── 03_train/dance/
+    │   ├── dance_final.npz         # 定稿 reference motion
+    │   └── dance_final_meta.json
+    └── 04_deploy/dance/
+        ├── policy.onnx             # 导出策略（~2.1 MB）
+        └── x2_dance_deploy_bundle.tar.gz   # 真机交付压缩包
 ```
+
+解压 `x2_dance_deploy_bundle.tar.gz` 后包含：
+
+| 文件 | 说明 |
+|------|------|
+| `policy.onnx` | 策略网络 + deploy metadata + 内嵌 motion |
+| `motion.npz` | 与定稿 motion 相同，供核对 / 备用 |
+| `deploy_info.json` | 关节名、观测项、控制频率等摘要 |
 
 ---
 
-## 前置依赖
+## 环境与安装
 
-### 1. 克隆外部仓库
+本节记录 **本机实测可用** 的软件栈与版本，便于换机复现仿真回放与 ONNX 导出。版本号来自 conda 环境 `beyondmimic`（2026-06 快照）。
+
+### 系统与硬件
+
+| 项 | 要求 / 实测 |
+|----|-------------|
+| 操作系统 | **Ubuntu 22.04 LTS**（GLIBC ≥ 2.34，Isaac Sim pip 安装需要） |
+| GPU | NVIDIA，支持 **CUDA 12.1**；需可用 Vulkan |
+| NVIDIA 驱动 | **550.107.02**（本机验证；Windows 上 CUDA 12 需 ≥ 552.86） |
+| 磁盘 | Isaac Sim 首次拉取扩展约 **10GB+**；建议预留 30GB |
+| 内存 | 建议 **32GB+**（训练时 2048 env 需更大显存/内存） |
+
+### 版本锁定（conda 环境 `beyondmimic`）
+
+| 组件 | 版本 | 说明 |
+|------|------|------|
+| Python | **3.10.20** | Isaac Lab 要求 3.10 |
+| Isaac Sim | **4.5.0.0** | pip 包 `isaacsim-*` |
+| Isaac Lab | **2.1.0**（pip 包 `isaaclab` **0.36.21**） | 与 Isaac Sim 4.5 配套 |
+| isaaclab-tasks | 0.10.31 | |
+| isaaclab-rl | 0.1.4 | |
+| isaaclab-assets | 0.2.2 | |
+| PyTorch | **2.5.1+cu121** | |
+| torchvision | **0.20.1+cu121** | |
+| CUDA（PyTorch） | **12.1** | `nvidia-cuda-runtime-cu12` 12.1.105 |
+| rsl-rl-lib | **2.3.1** | PPO 训练 / 推理 |
+| whole_body_tracking | **0.1.0** | BeyondMimic 扩展（editable 安装） |
+| onnx | **1.16.1** | 导出与 metadata 校验 |
+| numpy | 1.26.4 | |
+| gymnasium | 1.3.0 | |
+| hydra-core | 1.3.2 | |
+| wandb | 0.27.2 | 训练日志（回放/导出不强制） |
+| omniverse-kit | 106.5.0.162521 | Isaac Sim 内核 |
+
+> pip 包小版本可能随时间漂移；若遇兼容问题，优先对齐 **Isaac Sim 4.5.0 + Isaac Lab 2.1.0 + PyTorch 2.5.1 cu121** 这一组。
+
+### 外部仓库与路径
+
+本仓库 **不包含** 仿真与训练代码，依赖以下目录（可按习惯调整，脚本通过环境变量覆盖）：
+
+| 路径 | 用途 |
+|------|------|
+| `~/repos/whole_body_tracking` | BeyondMimic 源码 + X2 任务 + checkpoint 日志 |
+| `~/IsaacLab` | Isaac Lab 源码（可选；pip 安装后用于 `./isaaclab.sh` 辅助） |
+| `~/work/hy/robot_asset/X2` | 智元 X2 URDF（需软链到 BM 扩展 assets） |
+| `~/colcon_ws` | 真机 ROS2 工作区（humanoid_controller） |
+
+BeyondMimic 中 X2 资产软链（本机示例）：
 
 ```bash
-mkdir -p ~/repos && cd ~/repos
-
-git clone https://github.com/zju3dv/GVHMR.git
-git clone https://github.com/YanjieZe/GMR.git
-git clone https://github.com/HybridRobotics/whole_body_tracking.git
-git clone https://github.com/HybridRobotics/motion_tracking_controller.git
-git clone https://github.com/YanjieZe/TWIST.git   # 可选，切换训练后端时用
+ln -sf ~/work/hy/robot_asset/X2 \
+  ~/repos/whole_body_tracking/source/whole_body_tracking/whole_body_tracking/assets/x2_description
 ```
 
-然后在 `config/pipeline.yaml` 的 `external_repos` 中填写实际路径。
+Checkpoint 不在 IRL 仓库内：
 
-### 2. 各步骤环境（建议独立 conda 环境）
+```
+~/repos/whole_body_tracking/logs/rsl_rl/x2_flat/2026-06-25_18-24-49/model_45500.pt
+```
 
-| 步骤 | 推荐环境 | 核心依赖 |
-|------|----------|----------|
-| GVHMR | `gvhmr` | PyTorch、SMPL-X、GVHMR 官方安装说明 |
-| GMR | `gmr` | MuJoCo、GMR 依赖 |
-| 训练（默认） | `beyondmimic` | **Isaac Sim 4.5 + Isaac Lab 2.1 + RSL-RL** |
-| 训练（备选） | `twist` | Isaac Gym + `legged_gym` |
-| 部署 | `deploy` | ROS2（BeyondMimic）或 Unitree SDK2（TWIST） |
+### 安装：仿真 / 导出（`beyondmimic`）
 
-> **默认训练后端 BeyondMimic 基于 Isaac Lab**，不是 Isaac Gym。  
-> 安装参考：[Isaac Lab 官方文档](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/index.html)
-
-### 3. 安装本编排器
+参考 [Isaac Lab 安装文档](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/index.html)（pip 方式 + Isaac Sim 4.5）。
 
 ```bash
-cd /path/to/IRL
-pip install -r requirements.txt
+# 1. Conda 环境
+conda create -n beyondmimic python=3.10 -y
+conda activate beyondmimic
+pip install --upgrade pip
+
+# 2. PyTorch（CUDA 12.1）
+pip install torch==2.5.1 torchvision==0.20.1 \
+  --index-url https://download.pytorch.org/whl/cu121
+
+# 3. Isaac Sim 4.5（首次较慢，需接受 EULA）
+pip install 'isaacsim[all,extscache]==4.5.0' --extra-index-url https://pypi.nvidia.com
+
+# 4. Isaac Lab 2.1（在 IsaacLab 源码目录）
+git clone https://github.com/isaac-sim/IsaacLab.git ~/IsaacLab
+cd ~/IsaacLab && git checkout v2.1.0
+./isaaclab.sh --install          # 或按官方文档 pip 安装 isaaclab 套件
+
+# 5. BeyondMimic 扩展
+git clone https://github.com/HybridRobotics/whole_body_tracking.git ~/repos/whole_body_tracking
+# 配置 X2 URDF 软链（见上表）
+conda activate beyondmimic
+pip install -e ~/repos/whole_body_tracking/source/whole_body_tracking
+
+# 6. 导出专用（与训练脚本一致）
+pip install onnx==1.16.1
 ```
+
+**环境变量（脚本已内置，手动运行时需设置）：**
+
+```bash
+export OMNI_KIT_ACCEPT_EULA=YES    # 非交互接受 Isaac Sim EULA
+export BM_REPO=~/repos/whole_body_tracking
+export CUDA_VISIBLE_DEVICES=0      # 回放/导出默认 GPU 0
+```
+
+**安装验证：**
+
+```bash
+conda activate beyondmimic
+
+# CUDA
+python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+
+# Isaac Lab
+python -c "import isaaclab; print('isaaclab', isaaclab.__version__)"
+
+# BeyondMimic X2 任务
+python -c "import whole_body_tracking; print('whole_body_tracking OK')"
+
+# ONNX
+python -c "import onnx; print('onnx', onnx.__version__)"
+
+# 快速仿真（可选，首次启动较慢）
+cd ~/repos/whole_body_tracking
+python scripts/rsl_rl/play.py --help
+```
+
+通过后在本仓库运行：
+
+```bash
+cd ~/work/hy/IRL
+./scripts/sim_play_policy.sh
+./scripts/export_policy_onnx.sh
+```
+
+### 安装：真机部署栈
+
+| 组件 | 版本 / 说明 |
+|------|-------------|
+| 操作系统 | **Ubuntu 22.04**（ROS2 Humble）或支持 Jazzy 的版本 |
+| ROS2 | **Humble**（优先）或 **Jazzy** |
+| legged_control2 | 向 Qiayuan / 智元索取 deb 或 Docker，**无公开 pip 包** |
+| humanoid_controller | [motion_tracking_controller](https://github.com/HybridRobotics/motion_tracking_controller) 生态 |
+| robot_description | agibot / **x2**（智元 IO-AI 28 DOF URDF） |
+| Python（检查用） | `onnx` 用于 `./scripts/check_x2_deploy_ready.sh` |
+
+**编译示例（开发机 / onboard）：**
+
+```bash
+# ROS2
+source /opt/ros/humble/setup.bash
+
+# 克隆并编译（路径以厂商文档为准）
+mkdir -p ~/colcon_ws/src && cd ~/colcon_ws/src
+# git clone humanoid_controller、robot_description 等
+
+cd ~/colcon_ws
+colcon build --symlink-install --packages-up-to humanoid_controller robot_description
+source install/setup.bash
+```
+
+**真机 Python 依赖（仅 check 脚本）：**
+
+```bash
+conda create -n deploy python=3.10 -y   # 或系统 Python
+pip install onnx==1.16.1
+```
+
+### DOF 对齐（仿真 → 真机）
+
+ONNX 策略为 **31 DOF**（含 `head_yaw_joint`、`head_pitch_joint`）。智元 IO-AI 默认 URDF 为 **28 DOF**（无头）。上真机前需与厂商确认 ros2_control 关节映射，或采用 head 锁定策略。
 
 ---
 
-## 快速开始
+## 工作流
 
-### 1. 准备视频
-
-将跳舞视频放到 `data/dance.mp4`，或在 `config/pipeline.yaml` 中修改 `input.video`。
-
-拍摄建议：全身入画、固定机位、30fps+、少遮挡；原地跳舞比大范围移动更利于单目重建。
-
-### 2. 修改配置
-
-编辑 `config/pipeline.yaml`，至少确认：
-
-```yaml
-input:
-  video: ./data/dance.mp4
-
-external_repos:
-  gvhmr: ~/repos/GVHMR
-  gmr: ~/repos/GMR
-  beyondmimic: ~/repos/whole_body_tracking
-
-robot:
-  gmr_robot_id: unitree_g1   # 或你已在 GMR 注册的机器人 id
-
-steps:
-  train:
-    backend: beyondmimic
-    beyondmimic:
-      wandb_entity: your_wandb_entity   # 必填
+```mermaid
+flowchart LR
+    A[dance_final.npz] --> B[sim_play_policy.sh]
+    C[checkpoint] --> B
+    B --> D{满意?}
+    D -->|是| E[export_policy_onnx.sh]
+    E --> F[policy.onnx]
+    F --> G[package_x2_deploy_bundle.sh]
+    G --> H[x2_dance_deploy_bundle.tar.gz]
+    H --> I[scp 到 onboard]
+    I --> J[deploy_x2_real.sh]
 ```
 
-### 3. 干跑（只打印命令，不执行）
+### 1. 仿真回放
+
+在 Isaac Sim 窗口中播放定稿 motion + 训练策略：
 
 ```bash
-./scripts/run_pipeline.sh run --dry-run
+./scripts/sim_play_policy.sh
 ```
 
-### 4. 分步执行
-
-```bash
-# 视频感知 + 重定向
-./scripts/run_pipeline.sh run --to gmr
-
-# 仅训练
-./scripts/run_pipeline.sh run --from train --to train
-
-# 全流程（deploy 默认关闭）
-./scripts/run_pipeline.sh run
-
-# 查看产物状态
-./scripts/run_pipeline.sh status
-```
-
-等价的 Python 调用：
-
-```bash
-python -m pipeline.cli run --dry-run
-python -m pipeline.cli run --from gmr --to train -c config/pipeline.yaml
-python -m pipeline.cli status
-```
-
----
-
-## 产物目录
-
-以视频 `dance.mp4` 为例，默认 `motion_name = dance`：
-
-```
-artifacts/
-├── 01_gvhmr/dance/hmr4d_results.pt
-├── 02_retarget/dance/
-│   ├── dance.pkl              # 机器人参考轨迹
-│   ├── dance.mp4              # GMR 预览视频（如有）
-│   └── retarget_meta.json
-├── 03_train/dance/
-│   └── train_meta.json
-├── 04_deploy/dance/
-│   ├── launch_beyondmimic.sh  # 或 launch_twist.sh
-│   └── deploy_meta.json
-└── dance/manifest.yaml        # 流水线执行记录
-```
-
-某步输出已存在时会自动跳过；强制重跑加 `--force`。
-
----
-
-## 各步骤说明
-
-### GVHMR — 视频 → 3D 人体
-
-调用 GVHMR 官方 demo：
-
-```bash
-python tools/demo/demo.py --video=<your.mp4> -s
-```
-
-输出 `hmr4d_results.pt`，并复制到 `artifacts/01_gvhmr/`。
-
-### GMR — 3D 人体 → 机器人轨迹
-
-调用 GMR 官方脚本（带 `--save_path`）：
-
-```bash
-python scripts/gvhmr_to_robot.py \
-  --gvhmr_pred_file <hmr4d_results.pt> \
-  --robot unitree_g1 \
-  --save_path <output.pkl> \
-  --record_video
-```
-
-> GMR 默认会打开 MuJoCo 可视化窗口逐帧重定向。无显示器环境需配置虚拟显示或修改 GMR 为 headless。
-
-自定义 URDF：在 [GMR](https://github.com/YanjieZe/GMR) 中注册机器人后，将 `robot.gmr_robot_id` 改为对应 id。
-
-### 仿真验证 — MuJoCo 回放
-
-GMR 完成后，用 MuJoCo 交互式回放 `dance.pkl`，检查脚是否着地、关节是否超限、动作是否自然。机器人 id 与动作路径自动读取 `config/pipeline.yaml`。
-
-**交互式回放（推荐）：**
-
-```bash
-cd /path/to/IRL
-./scripts/sim_play_motion.sh
-```
-
-会打开 MuJoCo 窗口，按原 fps 播放当前 `robot.gmr_robot_id` 对应的动作；关闭窗口即结束。
-
-常用选项：
+常用环境变量：
 
 ```bash
 # 循环播放
-./scripts/sim_play_motion.sh --loop
+PLAY_LOOP=1 ./scripts/sim_play_policy.sh
 
-# 快速过一遍（不限速）
-./scripts/sim_play_motion.sh --fast
+# 指定 GPU
+PLAY_GPU=0 ./scripts/sim_play_policy.sh
 
-# 录制仿真视频
-./scripts/sim_play_motion.sh --record
-# 默认输出: artifacts/02_retarget/<motion_name>/<motion_name>_sim.mp4
+# 只播某一段（帧号，-2 = 播到结尾）
+MOTION_START_FRAME=0 MOTION_END_FRAME=-2 ./scripts/sim_play_policy.sh
+
+# 换 checkpoint 做对比
+RUN_DIR=2026-06-25_18-24-49 CHECKPOINT=model_45000.pt ./scripts/sim_play_policy.sh
 ```
 
-验证时建议关注：脚是否滑步、膝/髋是否接近限位、大幅手臂动作时肩肘是否自然、躯干是否稳定。
+额外参数会透传给 `play.py`（例如 `--headless` 无窗口回放）。
 
-### Train — RL 运动跟踪
+### 2. 导出 ONNX
 
-**默认：BeyondMimic（Isaac Lab）**
+Headless 加载 checkpoint，导出后自动退出（不进入回放循环）：
 
-1. 在 Isaac Lab 环境中安装扩展：
-
-   ```bash
-   cd ~/repos/whole_body_tracking
-   python -m pip install -e source/whole_body_tracking
-   ```
-
-2. 将 GMR 的 `.pkl` 转为 NPZ 并注册到 WandB（具体脚本以 BeyondMimic 仓库为准）
-
-3. 训练示例：
-
-   ```bash
-   python scripts/rsl_rl/train.py \
-     --task=Tracking-Flat-G1-v0 \
-     --registry_name {org}-org/wandb-registry-motions/{motion_name} \
-     --headless --logger wandb
-   ```
-
-**备选：TWIST（Isaac Gym）**
-
-在 config 中设置 `steps.train.backend: twist`，使用 `legged_gym` 训练流程。
-
-### Deploy — 真机部署
-
-deploy 步骤**不自动阻塞运行**，而是生成启动脚本到 `artifacts/04_deploy/`。
-
-启用前在 config 中：
-
-```yaml
-steps:
-  deploy:
-    enabled: true
-    backend: beyondmimic   # 或 twist
-    beyondmimic:
-      policy_path: /path/to/policy.onnx
+```bash
+./scripts/export_policy_onnx.sh
 ```
 
-- **BeyondMimic**：依赖 ROS2 + `motion_tracking_controller`
-- **TWIST**：需两个终端分别启动低层策略与高层动作库；机器人先进入开发模式（L2+R2）
+输出：
+
+- 源文件：`~/repos/whole_body_tracking/logs/rsl_rl/x2_flat/<run>/exported/policy.onnx`
+- 复制到：`artifacts/04_deploy/dance/policy.onnx`
+
+导出后会校验 ONNX metadata（`joint_names`、`observation_names`、`action_scale` 等）。
+
+### 3. 打包部署包
+
+```bash
+./scripts/package_x2_deploy_bundle.sh
+```
+
+生成 `artifacts/04_deploy/dance/x2_dance_deploy_bundle/` 及同名 `.tar.gz`。
+
+### 4. 真机前置检查
+
+```bash
+./scripts/check_x2_deploy_ready.sh
+```
+
+检查 policy 是否存在、ONNX metadata、ROS2 / colcon_ws 是否就绪，并打印联调步骤清单。
+
+### 5. 真机 launch
+
+```bash
+# 开发机（已编译 humanoid_controller）
+./scripts/deploy_x2_real.sh
+```
+
+常用环境变量：
+
+| 变量 | 默认 | 说明 |
+|------|------|------|
+| `POLICY` | `artifacts/04_deploy/dance/policy.onnx` | 策略路径 |
+| `START_STEP` | `0` | motion 起始帧（定稿从第 0 帧开舞） |
+| `ORG` | `agibot` | launch 参数 organization |
+| `ROBOT_TYPE` | `x2` | launch 参数 robot_type |
+| `ROBOT_IP` | `192.168.123.164` | 联调 ping 目标（以厂商文档为准） |
+| `EXT_POS_CORR` | `0` | 设为 `1` 启用外部位姿校正 |
+
+**手柄流程**（humanoid_controller 默认）：
+
+1. **L1 + Cross** → standby
+2. **R1 + Triangle** → motion_tracking（开始跟舞）
+3. **L1 + Circle** → damping（急停）
 
 ---
 
-## 配置参考
+## 策略与 ONNX 说明
 
-### 切换训练后端
+- **观测维度**：170（policy 组：`command`、`motion_anchor_pos_b/ori_b`、`base_lin_vel/ang_vel`、`joint_pos/vel`、`actions`）
+- **动作维度**：31（关节位置 residual，经 PD 跟踪）
+- **Anchor body**：`torso_link`
+- **Motion 内嵌**：ONNX `forward()` 含 reference motion 推进；`motion.npz` 为外部备份
 
-```yaml
-steps:
-  train:
-    backend: beyondmimic   # Isaac Lab（推荐）
-    # backend: twist       # Isaac Gym（备选）
-```
+重新导出 ONNX 后，若真机已在运行旧策略，需重新 scp 并重启 controller。
 
-### Conda 环境
+---
 
-```yaml
-runtime:
-  use_conda: true   # 各步骤通过 conda run -n <env> 执行
+## 真机联调清单
 
-steps:
-  gvhmr:
-    conda_env: gvhmr
-  gmr:
-    conda_env: gmr
-  train:
-    conda_env: beyondmimic
-```
+1. onboard 安装 `legged_control2`（向 Qiayuan / 智元索取 Humble 或 Jazzy 包 / Docker）
+2. `colcon build`：`humanoid_controller` + `robot_description`（agibot/x2）
+3. 网线连接 X2，PC 设静态 IP（常见 `192.168.123.11/24`，以智元文档为准）
+4. `ping 192.168.123.164` 通
+5. 拷贝部署包：
 
-### 指定配置文件
+   ```bash
+   scp artifacts/04_deploy/dance/x2_dance_deploy_bundle.tar.gz user@onboard:/path/
+   ```
 
-```bash
-CONFIG=my_dance.yaml ./scripts/run_pipeline.sh run
-```
+6. onboard 解压，确认 `policy.onnx` 路径
+7. `./scripts/deploy_x2_real.sh` 或等价 `ros2 launch humanoid_controller real.launch.py ...`
+8. 首次务必 **吊绳**、清空场地、**低增益试 2s**，确认急停可用后再全片播放
 
 ---
 
 ## 常见问题
 
-**Q: 训练是不是 Isaac Lab？**  
-A: 默认 `backend: beyondmimic` 使用 **Isaac Lab 2.1 + Isaac Sim 4.5**。`backend: twist` 才是 Isaac Gym。
+**Q: CUDA 不可用 / 仿真启动失败？**
 
-**Q: 单目跳舞视频效果差怎么办？**  
-A: 瓶颈通常在 GVHMR 3D 恢复和 GMR 重定向，而非 RL。可尝试：固定机位、提高分辨率、同一动作多拍几条、有条件时使用多视角。
+- 确认 `conda activate beyondmimic` 且 `torch.cuda.is_available()` 为 True
+- 检查 shell 是否残留 `CUDA_VISIBLE_DEVICES` 指向无效 GPU
+- 多卡机器上回放 / 导出脚本默认使用 GPU 0
 
-**Q: GMR 的 pkl 怎么给 BeyondMimic 用？**  
-A: 需按 [whole_body_tracking](https://github.com/HybridRobotics/whole_body_tracking) 的预处理流程转为 NPZ 并上传 WandB registry。`pipeline/steps/train.py` 中的预处理命令需与你本地 BeyondMimic 版本对齐。
+**Q: 找不到 checkpoint？**
 
-**Q: 某步失败了怎么续跑？**  
-A: 修复问题后从该步重跑，例如 `./scripts/run_pipeline.sh run --from gmr --force`。
+Checkpoint 在 BeyondMimic 仓库日志中，不在 IRL 仓库。确认路径：
+
+```bash
+ls ~/repos/whole_body_tracking/logs/rsl_rl/x2_flat/2026-06-25_18-24-49/model_45500.pt
+```
+
+训练 checkpoint 每 500 iter 存一次；若无精确 iter 文件，取最近的 `model_XXXXX.pt`。
+
+**Q: 23s 末段略弱？**
+
+策略主要在 20s 片段上微调，23s 多出的 3s 可能跟踪略松。可在 BeyondMimic 仓库用 `dance_final.npz` 续训后再重新导出。
+
+**Q: 如何覆盖定稿配置？**
+
+编辑 `scripts/dance_final_defaults.sh`，或单次运行时覆盖环境变量：
+
+```bash
+DANCE_FINAL_CHECKPOINT=model_45000.pt ./scripts/sim_play_policy.sh
+```
 
 ---
 
@@ -330,15 +392,16 @@ A: 修复问题后从该步重跑，例如 `./scripts/run_pipeline.sh run --from
 
 | 项目 | 链接 |
 |------|------|
-| GVHMR | https://github.com/zju3dv/GVHMR |
-| GMR | https://github.com/YanjieZe/GMR |
-| BeyondMimic | https://github.com/HybridRobotics/whole_body_tracking |
+| BeyondMimic (whole_body_tracking) | https://github.com/HybridRobotics/whole_body_tracking |
 | motion_tracking_controller | https://github.com/HybridRobotics/motion_tracking_controller |
-| TWIST | https://github.com/YanjieZe/TWIST |
-| 人形学习资源合集 | https://github.com/YanjieZe/awesome-humanoid-robot-learning |
+| Isaac Lab | https://isaac-sim.github.io/IsaacLab/ |
 
 ---
 
-## License
+## 安全
 
-本编排框架代码可自由使用。各外部子项目请遵循其各自的开源协议。
+舞蹈策略 **未在真机充分验证前**，不要直接上电全动作。
+
+- 首次运行：吊绳、护具、清空场地
+- 急停随时可用：**L1 + Circle → damping**
+- 先 standby，再切 motion_tracking；异常立即切 damping
